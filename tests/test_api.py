@@ -7,6 +7,7 @@ from src.api import server
 @pytest.fixture
 def client(monkeypatch, tmp_path):
     monkeypatch.setenv("MODEL_PATH", str(tmp_path / "absent.txt"))
+    monkeypatch.delenv("HF_MODEL_REPO", raising=False)
     server._cached_model.cache_clear()
     yield TestClient(server.app)
     server._cached_model.cache_clear()

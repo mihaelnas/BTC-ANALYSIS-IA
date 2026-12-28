@@ -11,6 +11,8 @@ import os
 from pathlib import Path
 
 import pandas as pd
+import structlog
+from huggingface_hub import hf_hub_download
 
 from config.settings import MODELS_DIR, get_settings
 from src.features.microstructure import compute_all_features
@@ -18,6 +20,8 @@ from src.features.pipeline import rolling_zscore_normalize
 from src.models.gradient_boosting import LightGBMModel
 
 CLASS_NAMES = ("DOWN", "NEUTRAL", "UP")
+
+logger = structlog.get_logger(__name__)
 
 
 class InferenceError(ValueError):
@@ -29,10 +33,32 @@ def model_path() -> Path:
     return Path(os.getenv("MODEL_PATH", MODELS_DIR / "lgbm_model.txt"))
 
 
+def download_model() -> Path | None:
+    """Download the model from the Hub repository named by HF_MODEL_REPO."""
+    repo_id = os.getenv("HF_MODEL_REPO")
+    if not repo_id:
+        return None
+    try:
+        hf_hub_download(repo_id, "lgbm_model.json")
+        return Path(hf_hub_download(repo_id, "lgbm_model.txt"))
+    except Exception as exc:  # network, missing repository or file
+        logger.warning("model_download_failed", repo_id=repo_id, error=str(exc))
+        return None
+
+
 def load_model(path: str | Path | None = None) -> LightGBMModel | None:
-    """Return the trained model, or None if the file does not exist."""
-    path = Path(path) if path else model_path()
-    if not path.exists():
+    """
+    Return the trained model, or None if it cannot be found.
+
+    Without an explicit path, the local file is used first, then the Model Hub.
+    """
+    if path:
+        path = Path(path)
+    else:
+        path = model_path()
+        if not path.exists():
+            path = download_model()
+    if path is None or not path.exists():
         return None
     return LightGBMModel().load(path)
 
