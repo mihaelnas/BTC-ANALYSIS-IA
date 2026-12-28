@@ -26,19 +26,7 @@ import matplotlib.pyplot as plt
 project_root = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(project_root))
 
-
-def load_model():
-    """Load the pre-trained LightGBM model."""
-    from config.settings import MODELS_DIR
-    model_path = MODELS_DIR / "lgbm_model.txt"
-
-    if not model_path.exists():
-        return None
-
-    from src.models.gradient_boosting import LightGBMModel
-    model = LightGBMModel()
-    model.load(model_path)
-    return model
+from src.models.inference import CLASS_NAMES, InferenceError, load_model, predict  # noqa: E402
 
 
 def predict_from_csv(file_obj) -> tuple[str, plt.Figure | None, str]:
@@ -63,23 +51,12 @@ def predict_from_csv(file_obj) -> tuple[str, plt.Figure | None, str]:
     else:
         df = pd.read_csv(path)
 
-    # Compute features if raw data
-    if "obi_1" not in df.columns:
-        from src.features.microstructure import compute_all_features
-        features = compute_all_features(df)
-    else:
-        features = df
+    try:
+        result = predict(df, model)
+    except InferenceError as exc:
+        return str(exc), None, ""
 
-    # Prepare X
-    exclude_cols = {"timestamp", "mid_price", "microprice", "label", "future_return"}
-    feature_cols = [c for c in features.columns if c not in exclude_cols]
-    X = features[feature_cols].dropna()
-
-    if X.empty:
-        return "No valid samples after preprocessing.", None, ""
-
-    # Predict
-    proba = model.predict_proba(X)
+    proba = result[list(CLASS_NAMES)].to_numpy()
     preds = np.argmax(proba, axis=1)
 
     label_names = {0: "DOWN ↓", 1: "NEUTRAL →", 2: "UP ↑"}

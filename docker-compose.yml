@@ -19,6 +19,14 @@ services:
       retries: 3
       start_period: 30s
 
+  api:
+    <<: *lob
+    entrypoint: ["uvicorn"]
+    command: ["src.api.server:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
   collect:
     <<: *lob
     command: ["collect", "--duration", "${COLLECT_DURATION:-300}"]
