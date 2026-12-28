@@ -33,6 +33,7 @@ dependencies = [
     "gradio>=5.0",
     "fastapi>=0.115",
     "uvicorn>=0.30",
+    "huggingface_hub>=0.25",
     # Monitoring
     "scipy>=1.13",
     # Config
