@@ -1,0 +1,14 @@
+huggingface_hub>=0.25
+pyarrow>=17.0
+pandas>=2.2
+numpy>=1.26
+scikit-learn>=1.5
+scipy>=1.13
+lightgbm>=4.4
+optuna>=4.0
+shap>=0.45
+matplotlib>=3.9
+seaborn>=0.13
+pydantic>=2.8
+pydantic-settings>=2.4
+structlog>=24.4
