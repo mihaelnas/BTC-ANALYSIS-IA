@@ -1,102 +1,110 @@
+---
+language: fr
+license: mit
+library_name: lightgbm
+pipeline_tag: tabular-classification
+tags:
+  - order-book
+  - market-microstructure
+  - bitcoin
+  - lightgbm
+---
+
 # Model Card — LOB Predictor BTCUSDT
 
-## Model Details
+> **Modèle académique, non exploitable pour le trading.** Ses probabilités sont actuellement
+> moins fiables que des probabilités uniformes (voir [Évaluation](#évaluation)).
 
-- **Model Name**: LOB Predictor v1
-- **Model Type**: LightGBM (Gradient Boosting Decision Tree), multi-class softmax
-- **Task**: 3-class classification (DOWN / NEUTRAL / UP)
-- **Prediction Horizon**: 5 seconds (50 ticks × 100ms)
-- **Training Data**: BTCUSDT order book snapshots from Binance
-- **Framework**: LightGBM 4.x via scikit-learn API
-- **Date**: 2026
+## Description
 
-## Intended Use
+| | |
+|:---|:---|
+| Modèle | LightGBM (GBDT), classification multiclasse |
+| Classes | `0 = DOWN`, `1 = NEUTRAL`, `2 = UP` |
+| Horizon | 50 snapshots, soit environ 5 secondes à 100 ms |
+| Entrée | 26 features de microstructure normalisées |
+| Fichiers | `lgbm_model.txt` (modèle), `lgbm_model.json` (métadonnées) |
+| Code | https://github.com/mihaelnas/BTC-ANALYSIS-IA |
 
-### Primary Use
-Évaluation académique du pouvoir prédictif de la microstructure du carnet d'ordres.
+## Usage prévu
 
-### Out-of-Scope Uses
-- ❌ Trading automatisé en production
-- ❌ Gestion de portefeuille
-- ❌ Prédiction sur d'autres paires ou marchés
-- ❌ Horizons de prédiction différents de 5 secondes
+Étudier le pouvoir prédictif du carnet d'ordres et illustrer un pipeline MLOps.
 
-## Training Data
+**Hors périmètre** : trading, gestion de portefeuille, autres paires ou marchés, autres horizons.
 
-### Source
-- **Exchange**: Binance (Spot)
-- **Paire**: BTCUSDT
-- **Flux**: WebSocket Depth Stream @ 100ms
-- **Niveaux**: 20 niveaux bid/ask par snapshot
+## Données
 
-### Volume
-- ~864 000 snapshots/jour
-- ~500 Mo/jour en Parquet compressé (zstd)
+- Carnet d'ordres BTCUSDT Spot (Binance, flux WebSocket à 100 ms), 20 niveaux bid/ask
+- Évaluation : 75 404 lignes d'entraînement et 18 851 lignes de test
+- La période de collecte n'est pas documentée
 
-### Preprocessing
-1. Reconstruction du carnet d'ordres local depuis le flux WebSocket
-2. Extraction de features de microstructure (OBI, OFI, microprice, etc.)
-3. Labeling adaptatif avec seuil calibré pour ~30/40/30 (DOWN/NEUTRAL/UP)
-4. Normalisation rolling z-score (fenêtre glissante, pas de leakage)
+## Préparation
+
+1. Calcul des features de microstructure
+2. Étiquetage avec un seuil adaptatif (cible : environ 40 % de `NEUTRAL`)
+3. Normalisation z-score glissante (fenêtre de 5000, au moins 500 observations)
 
 ## Features
 
-| Catégorie | Features |
-|:---|:---|
-| Imbalance | OBI aux niveaux 1, 3, 5, 10, 20 + OBI pondéré |
-| Flow | OFI aux niveaux 1-5 + OFI agrégé |
-| Price | Microprice, spread, spread relatif, déviation microprice |
-| Depth | Profondeur cumulée bid/ask, pression du carnet |
-| VWAP | Prix moyen pondéré bid/ask |
-| Returns | Log returns à 1, 5, 10, 50 ticks |
-| Volatility | Volatilité du spread (rolling 100) |
+| Catégorie | Features | Nombre |
+|:---|:---|---:|
+| Prix | spread, spread relatif, déviation du microprice | 3 |
+| Déséquilibre | OBI aux niveaux 1, 3, 5, 10, 20 et OBI pondéré | 6 |
+| Flux | OFI aux niveaux 1 à 5 et OFI total | 6 |
+| Profondeur | bid, ask, totale, pression du carnet | 4 |
+| VWAP | bid, ask | 2 |
+| Rendements | log-returns à 1, 5, 10, 50 snapshots | 4 |
+| Volatilité | volatilité glissante du spread | 1 |
 
-## Evaluation
+Les plus importantes (gain) : `return_50` (10,1 %), `spread` (9,4 %), `vwap_bid` (8,8 %),
+`relative_spread` (8,4 %), `spread_volatility` (7,7 %).
 
-### Methodology
-- **Walk-forward validation** (train expanding window, test sliding window)
-- Pas de shuffle aléatoire — respect strict de l'ordre temporel
-- Train: 24h, Test: 4h, Step: 4h
+## Évaluation
 
-### Metrics
-| Métrique | Description |
-|:---|:---|
-| Log-loss | Qualité probabiliste (plus bas = mieux) |
-| Brier Score | Calibration multi-classe |
-| Accuracy | Taux de classification correcte |
-| F1-score (macro) | Performance équilibrée entre classes |
+Validation temporelle sans mélange, sur **un seul fold**.
 
-### Baselines
-| Baseline | Description | Log-loss attendu |
-|:---|:---|:---|
-| Random | Probabilités uniformes (1/3) | ~1.0986 (ln 3) |
-| Prior | Distribution marginale des classes | ~1.05-1.08 |
-| Momentum | Continuation du dernier mouvement | Variable |
-| OBI seuil | Seuillage direct sur l'imbalance | Variable |
+| Métrique | Modèle | Référence uniforme (1/3) | Lecture |
+|:---|---:|---:|:---|
+| Log-loss (plus bas = mieux) | 1,226 | 1,099 | moins bon |
+| Brier (plus bas = mieux) | 0,730 | 0,667 | moins bon |
+| Accuracy | 0,414 | 0,333 | meilleur |
+| F1 macro | 0,410 | environ 0,333 | meilleur |
 
-## Limitations and Biases
+F1 par classe : `DOWN` 0,456, `NEUTRAL` 0,310, `UP` 0,463.
 
-### Limites connues
-1. **Pas de modélisation des coûts** : slippage, commissions, latence non pris en compte
-2. **Paire unique** : entraîné et évalué uniquement sur BTCUSDT
-3. **Régime-dépendant** : performance susceptible de varier selon les conditions de marché
-4. **Horizon fixe** : optimisé pour 5 secondes uniquement
+Le modèle classe un peu mieux que le hasard, mais ses probabilités sont mal calibrées.
+La « confiance » affichée ne doit pas être lue comme une probabilité de réussite.
 
-### Biais potentiels
-- **Biais temporel** : les données d'entraînement couvrent une période spécifique
-- **Biais de survie** : BTCUSDT est le marché le plus liquide, les résultats ne généralisent pas
-- **Biais de sélection** : les features ont été choisies sur la base de la littérature existante
+## Limites
 
-## Ethical Considerations
+- Un seul fold : la stabilité des résultats dans le temps n'est pas mesurée
+- L'arrêt anticipé utilise le fold de test : les métriques sont probablement optimistes
+- Le seuil des labels est calibré sur tout le jeu de données (fuite d'information légère)
+- Le modèle sauvegardé est réentraîné sur toutes les données, sans arrêt anticipé :
+  il n'est pas identique au modèle évalué
+- Frais, latence et slippage non modélisés
+- Sensible aux changements de régime de marché (drift)
 
-Ce modèle est conçu pour la recherche académique. Il ne doit pas être utilisé comme base
-pour des décisions financières. Les marchés financiers sont complexes et un modèle de ce type
-ne capture qu'une fraction infime de l'information disponible.
+## Pistes d'amélioration
 
-## Technical Specifications
+Collecter plusieurs jours de données, évaluer sur plusieurs folds, séparer un jeu de
+validation pour l'arrêt anticipé, puis calibrer les probabilités.
 
-- **Python**: 3.11+
-- **LightGBM**: 4.x
-- **PyTorch**: 2.x (pour les architectures DL alternatives)
-- **Stockage**: Apache Parquet avec compression zstd
-- **Déploiement**: Gradio sur Hugging Face Spaces
+## Utilisation
+
+Depuis le dépôt GitHub du projet, après `pip install -r requirements.txt huggingface_hub` :
+
+```python
+import pandas as pd
+from huggingface_hub import hf_hub_download
+
+from src.models.inference import load_model, predict
+
+REPO_ID = "<utilisateur>/lob-predictor-btcusdt"
+model_file = hf_hub_download(REPO_ID, "lgbm_model.txt")
+hf_hub_download(REPO_ID, "lgbm_model.json")
+
+model = load_model(model_file)
+snapshots = pd.read_parquet("data/raw/ob_exemple.parquet")  # au moins 500 lignes
+print(predict(snapshots, model).tail())
+```
