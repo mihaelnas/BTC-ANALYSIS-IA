@@ -31,6 +31,10 @@ def build(model_repo: str, output: Path, root: Path = PROJECT_ROOT) -> list[str]
     for name in ("index.html", "README.md", "predict.py"):
         shutil.copy(root / "space_static" / name, output / name)
 
+    sample = root / "examples" / "sample_orderbook.parquet"
+    if sample.exists():
+        shutil.copy(sample, output / sample.name)
+
     files = ["predict.py"]
     for source in sources:
         relative = source.relative_to(root)
