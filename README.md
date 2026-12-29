@@ -13,6 +13,63 @@ Ce projet évalue le pouvoir prédictif de la microstructure du carnet d'ordres 
 
 ---
 
+## Liens
+
+| | |
+|:---|:---|
+| Démo (Space) | à compléter après publication |
+| Modèle (Model Hub) | à compléter après publication |
+| Architecture | [docs/architecture.md](docs/architecture.md) |
+| Model Card | [docs/model_card.md](docs/model_card.md) |
+
+![Architecture](docs/architecture.png)
+
+---
+
+## API de prédiction
+
+```bash
+uvicorn src.api.server:app --port 8000
+```
+
+| Endpoint | Rôle |
+|:---|:---|
+| `GET /health` | État du service et présence du modèle |
+| `POST /predict` | Probabilités à partir de snapshots bruts (au moins 500) |
+
+Corps de la requête : `{"snapshots": [{...}], "limit": 1}`. Documentation interactive :
+http://localhost:8000/docs
+
+---
+
+## Docker et CI/CD
+
+```bash
+docker compose up serve api                        # app :7860, API :8000
+docker compose --profile pipeline run --rm collect # étapes du pipeline
+```
+
+Chaque Pull Request lance ruff, pytest et le build Docker. Chaque merge sur `master`
+publie l'image `ghcr.io/mihaelnas/btc-analysis-ia`.
+
+## Orchestration
+
+```bash
+pip install prefect
+python flows/pipeline.py
+```
+
+## Publication sur Hugging Face
+
+```bash
+hf auth login
+python scripts/publish_model.py --repo-id NOM/lob-predictor-btcusdt
+python scripts/publish_space.py --space-id NOM/btc-lob-predictor \
+    --model-repo NOM/lob-predictor-btcusdt
+```
+
+---
+
 ## Guide d'utilisation de la CLI (main.py)
 
 L'application dispose d'une interface en ligne de commande unifiée via `main.py` (ou `scripts/cli.py`).
@@ -119,7 +176,8 @@ python main.py serve --share
 
 ```bash
 # Cloner le projet et se placer dans le répertoire
-cd PythonIA
+git clone https://github.com/mihaelnas/BTC-ANALYSIS-IA.git
+cd BTC-ANALYSIS-IA
 
 # Créer un environnement virtuel
 python -m venv .venv
@@ -137,17 +195,22 @@ pip install -e ".[dev]"
 ## Architecture du projet
 
 ```text
-PythonIA/
+BTC-ANALYSIS-IA/
 ├── main.py                     # Point d'entrée principal de la CLI
 ├── config/settings.py          # Configuration centralisée (pydantic-settings)
 ├── src/
+│   ├── api/                    # API FastAPI
 │   ├── data/                   # Collecte WebSocket Binance & stockage Parquet
 │   ├── features/               # Feature engineering (OBI, OFI, microprice, labels)
 │   ├── models/                 # Modèles (LightGBM, baselines, walk-forward CV)
 │   ├── monitoring/             # Détection de drift (KS-test & PSI)
 │   ├── deployment/             # Application Gradio (app.py)
 │   └── utils/                  # UI CLI & formateurs Rich (cli_ui.py)
+├── space/                      # Fichiers du Space Hugging Face
+├── flows/                      # Flow Prefect
 ├── scripts/
+│   ├── publish_model.py        # Publication sur le Model Hub
+│   ├── publish_space.py        # Publication du Space
 │   ├── cli.py                  # Orchestrateur CLI
 │   ├── collect_data.py         # Script de collecte
 │   ├── train_model.py          # Script d'entraînement
