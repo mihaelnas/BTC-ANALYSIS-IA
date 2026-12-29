@@ -53,6 +53,23 @@ Ce projet évalue le pouvoir prédictif de la microstructure du carnet d'ordres 
 
 ---
 
+## Test rapide (pour l'évaluation)
+
+**Sans installation** : ouvrez la [démonstration](https://huggingface.co/spaces/Angloma/btc-lob-predictor),
+attendez la mention « Prêt », puis cliquez sur **Tester avec l'exemple**.
+
+**En local** : après avoir cloné le projet et activé un environnement virtuel, exécutez les commandes
+suivantes. Le modèle est téléchargé automatiquement depuis le Model Hub.
+
+```bash
+pip install -r requirements.txt
+python scripts/try_model.py
+```
+
+Le fichier `examples/sample_orderbook.parquet` contient 1 000 instantanés réels du carnet d'ordres.
+
+---
+
 ## 1. Installation
 
 Vous devez disposer de Python 3.11 (ou d'une version ultérieure), de Git et d'une connexion à Internet.

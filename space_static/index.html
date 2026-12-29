@@ -28,6 +28,8 @@
     Il reste dans votre navigateur.</p>
     <input type="file" id="file" accept=".csv,.parquet">
     <button id="run" disabled>Prédire</button>
+    <p>Aucun fichier sous la main ?
+    <button id="sample" disabled>Tester avec l'exemple</button></p>
     <p id="status" class="muted">Chargement de Python (la première fois peut être longue)…</p>
   </div>
 
@@ -68,6 +70,7 @@ async function init() {
     `https://huggingface.co/${config.model_repo}/resolve/main/lgbm_model.txt`);
   $("status").textContent = "Prêt.";
   $("run").disabled = false;
+  $("sample").disabled = false;
 }
 
 function showTable(rows) {
@@ -82,13 +85,12 @@ function showTable(rows) {
   });
 }
 
-$("run").onclick = async () => {
-  const file = $("file").files[0];
-  if (!file) { $("status").textContent = "Choisissez d'abord un fichier."; return; }
-  $("run").disabled = true;
+async function run(getFile) {
+  $("run").disabled = $("sample").disabled = true;
   $("output").hidden = true;
   $("status").textContent = "Calcul en cours…";
   try {
+    const file = await getFile();
     py.globals.set("content", py.toPy(new Uint8Array(await file.arrayBuffer())));
     py.globals.set("filename", file.name);
     py.globals.set("model_text", modelText);
@@ -112,8 +114,20 @@ json.dumps({
     const lines = String(error.message).trim().split("\n");
     $("status").textContent = lines[lines.length - 1];
   }
-  $("run").disabled = false;
+  $("run").disabled = $("sample").disabled = false;
+}
+
+$("run").onclick = () => {
+  const file = $("file").files[0];
+  if (!file) { $("status").textContent = "Choisissez d'abord un fichier."; return; }
+  run(async () => file);
 };
+
+$("sample").onclick = () => run(async () => {
+  const response = await fetch("sample_orderbook.parquet");
+  if (!response.ok) throw new Error("Fichier d'exemple introuvable.");
+  return new File([await response.blob()], "sample_orderbook.parquet");
+});
 
 init().catch((error) => { $("status").textContent = `Démarrage impossible : ${error.message}`; });
 </script>
