@@ -7,26 +7,188 @@
 
 ## Description
 
-Ce projet évalue le pouvoir prédictif de la microstructure du carnet d'ordres (Limit Order Book) pour prédire la direction du prix à très court terme (horizon 5 secondes) sur le marché BTCUSDT.
+Ce projet évalue le pouvoir prédictif de la microstructure du carnet d'ordres (*Limit Order Book*) quant à la direction du prix du BTCUSDT à très court terme, soit un horizon d'environ cinq secondes. Trois issues sont distinguées : `DOWN`, `NEUTRAL` et `UP`.
 
-**Ce projet est à vocation académique** — il ne vise pas à produire un système de trading rentable en production (les coûts de transaction et la latence ne sont pas modélisés).
+**Ce projet est à vocation exclusivement académique.** Il ne saurait constituer un système de trading : les coûts de transaction et la latence n'y sont pas modélisés.
 
 ---
 
 ## Liens
 
-| | |
+| Ressource | Adresse |
 |:---|:---|
-| Démo (Space) | https://huggingface.co/spaces/Angloma/btc-lob-predictor |
+| Démo (Space Hugging Face) | https://huggingface.co/spaces/Angloma/btc-lob-predictor |
+| API (Render) | https://btc-analysis-ia.onrender.com/docs |
 | Modèle (Model Hub) | https://huggingface.co/Angloma/lob-predictor-btcusdt |
-| Architecture | [docs/architecture.md](docs/architecture.md) |
-| Model Card | [docs/model_card.md](docs/model_card.md) |
+| Documentation d'architecture | [docs/architecture.md](docs/architecture.md) |
+| Model Card (performances et limites) | [docs/model_card.md](docs/model_card.md) |
 
-![Architecture](docs/architecture.png)
+![Architecture du LOB Predictor BTCUSDT](docs/architecture.png)
+
+## Sommaire
+
+### Guide pas à pas
+
+1. [Installation](#1-installation)
+2. [Collecte des données](#2-collecte-des-données)
+3. [Calcul des features](#3-calcul-des-features)
+4. [Entraînement du modèle](#4-entraînement-du-modèle)
+5. [Évaluation](#5-évaluation)
+6. [Détection de drift](#6-détection-de-drift)
+7. [Application Gradio](#7-application-gradio)
+8. [API de prédiction](#8-api-de-prédiction)
+9. [Docker et CI/CD](#9-docker-et-cicd)
+10. [Orchestration](#10-orchestration)
+11. [Publication](#11-publication)
+
+### Références
+
+- [Architecture du projet](#architecture-du-projet)
+- [Exécution des tests](#exécution-des-tests)
+- [Caractéristiques de microstructure](#caractéristiques-de-microstructure)
+- [Dépannage](#dépannage)
+- [Limites](#limites)
+
+> Si vous souhaitez uniquement éprouver le modèle, la démonstration en ligne ne requiert aucune installation.
 
 ---
 
-## API de prédiction
+## 1. Installation
+
+Vous devez disposer de Python 3.11 (ou d'une version ultérieure), de Git et d'une connexion à Internet.
+
+```bash
+# Cloner le projet et se placer dans le répertoire
+git clone https://github.com/mihaelnas/BTC-ANALYSIS-IA.git
+cd BTC-ANALYSIS-IA
+
+# Créer puis activer un environnement virtuel
+python3 -m venv .venv
+source .venv/bin/activate
+
+# Installer les dépendances d'exécution
+pip install -r requirements.txt
+
+# (Facultatif) Ajouter les outils de développement : pytest et ruff
+pip install -r requirements-dev.txt
+```
+
+La ligne de commande unifiée `main.py` (ou `scripts/cli.py`) dispose d'une aide intégrée :
+
+```bash
+# Guide général et liste des commandes
+python main.py help
+
+# Aide détaillée sur une commande
+python main.py help collect
+python main.py help train
+```
+
+## 2. Collecte des données
+
+La commande `collect` recueille les instantanés du carnet d'ordres BTCUSDT par le WebSocket de Binance (toutes les 100 ms) et les enregistre au format Parquet dans `data/raw/`.
+
+```bash
+# Collecte standard (60 secondes par défaut)
+python main.py collect
+
+# Collecte de 5 minutes
+python main.py collect --duration 300
+
+# Collecte de 3 heures, en vue d'un entraînement
+python main.py collect --duration 10800
+
+# Essai de connexion, sans sauvegarde
+python main.py collect --dry-run --duration 30
+
+# Choix de la profondeur et du dossier de sortie
+python main.py collect --n-levels 20 --output-dir data/raw
+```
+
+Il convient de conserver 20 niveaux de profondeur, le modèle publié les exigeant tous.
+
+## 3. Calcul des features
+
+Cette étape calcule les caractéristiques de microstructure, attribue les étiquettes adaptatives, puis applique une normalisation z-score glissante.
+
+```bash
+python main.py features
+```
+
+Le résultat est enregistré dans `data/processed/features_labeled.parquet`.
+
+## 4. Entraînement du modèle
+
+Le modèle LightGBM est entraîné selon une validation temporelle (*walk-forward*).
+
+```bash
+# Entraînement standard
+python main.py train
+
+# Optimisation des hyperparamètres avec Optuna (50 essais)
+python main.py train --optimize --n-trials 50
+
+# Essai rapide sur 15 000 lignes
+python main.py train --sample-size 15000
+
+# Validation sans sauvegarde du modèle
+python main.py train --validate-only
+```
+
+Les fichiers `lgbm_model.txt` et `lgbm_model.json` sont produits dans `data/models/`. Ils ne sont pas versionnés par Git.
+
+## 5. Évaluation
+
+Les performances du modèle sont comparées à des références : Random, Prior, Momentum et OBI.
+
+```bash
+# Évaluation simple
+python main.py evaluate
+
+# Comparaison aux références et sauvegarde des graphiques
+python main.py evaluate --with-baselines --save-plots
+
+# Mise à jour du rapport docs/report.md
+python main.py evaluate --with-baselines --generate-report
+```
+
+Les graphiques sont enregistrés dans `data/models/plots/`.
+
+## 6. Détection de drift
+
+La stabilité des variables est examinée au moyen du test de Kolmogorov-Smirnov et du *Population Stability Index* (PSI).
+
+```bash
+# Détection standard
+python main.py drift-check
+
+# Choix du dossier des rapports
+python main.py drift-check --output data/monitoring
+```
+
+La synthèse est enregistrée dans `data/monitoring/drift_summary_*.csv`.
+
+## 7. Application Gradio
+
+```bash
+# Lancement local, sur http://localhost:7860
+python main.py serve
+
+# Lancement sur un autre port
+python main.py serve --server-port 7861
+
+# Création d'un lien public temporaire
+python main.py serve --share
+```
+
+En l'absence de modèle local, il peut être téléchargé depuis le Model Hub :
+
+```bash
+export HF_MODEL_REPO=Angloma/lob-predictor-btcusdt
+python main.py serve
+```
+
+## 8. API de prédiction
 
 ```bash
 uvicorn src.api.server:app --port 8000
@@ -37,160 +199,77 @@ uvicorn src.api.server:app --port 8000
 | `GET /health` | État du service et présence du modèle |
 | `POST /predict` | Probabilités à partir de snapshots bruts (au moins 500) |
 
-Corps de la requête : `{"snapshots": [{...}], "limit": 1}`. Documentation interactive :
-http://localhost:8000/docs
+Documentation interactive : http://localhost:8000/docs
 
----
+Voici un exemple d'appel à l'API en ligne, à exécuter après une collecte :
 
-## Docker et CI/CD
+```python
+import glob, os
+import httpx, pandas as pd
+
+latest = max(glob.glob("data/raw/**/*.parquet", recursive=True), key=os.path.getmtime)
+rows = pd.read_parquet(latest).head(600).to_dict("records")
+response = httpx.post(
+    "https://btc-analysis-ia.onrender.com/predict",
+    json={"snapshots": rows, "limit": 3},
+    timeout=180,
+)
+print(response.status_code, response.json())
+```
+
+Pour 600 instantanés, la réponse comporte 51 prédictions, les premiers servant à l'amorçage des calculs.
+L'hébergement gratuit étant mis en veille après une période d'inactivité, le premier appel peut être lent.
+
+![Endpoint API](docs/Endpoint-API.png)
+
+## 9. Docker et CI/CD
 
 ```bash
-docker compose up serve api                        # app :7860, API :8000
-docker compose --profile pipeline run --rm collect # étapes du pipeline
+# Construire l'image
+docker compose build
+
+# Démarrer l'application (port 7860) et l'API (port 8000)
+docker compose up serve api
+
+# Exécuter une étape du pipeline
+docker compose --profile pipeline run --rm collect
+
+# Arrêter les services
+docker compose down
 ```
 
 Chaque Pull Request lance ruff, pytest et le build Docker. Chaque merge sur `master`
 publie l'image `ghcr.io/mihaelnas/btc-analysis-ia`.
 
-## Orchestration
+## 10. Orchestration
 
 ```bash
 pip install prefect
 python flows/pipeline.py
 ```
 
-## Publication sur Hugging Face
+Le flow est déclenché manuellement. Par défaut, il collecte 30 secondes de données sans réentraîner le modèle.
+
+## 11. Publication
+
+Cette étape est réservée aux mainteneurs disposant d'un compte Hugging Face et d'un jeton d'accès en écriture.
 
 ```bash
 hf auth login
-python scripts/publish_model.py --repo-id NOM/lob-predictor-btcusdt
-python scripts/publish_static_space.py --space-id NOM/btc-lob-predictor \
-    --model-repo NOM/lob-predictor-btcusdt
+export HF_USER=votre-nom
+python scripts/publish_model.py --repo-id $HF_USER/lob-predictor-btcusdt
+python scripts/publish_static_space.py --model-repo $HF_USER/lob-predictor-btcusdt \
+    --space-id $HF_USER/btc-lob-predictor
 ```
 
 La démo est un Space statique : Python s'exécute dans le navigateur avec Pyodide.
+L'API est hébergée sur Render avec ces réglages :
 
----
-
-## Guide d'utilisation de la CLI (main.py)
-
-L'application dispose d'une interface en ligne de commande unifiée via `main.py` (ou `scripts/cli.py`).
-
-### 1. Afficher l'aide interactive
-
-```bash
-# Guide général et liste des commandes
-python main.py help
-
-# Aide détaillée sur une commande spécifique (ex: collect, train, evaluate)
-python main.py help collect
-python main.py help train
-```
-
-### 2. Collecte des données du carnet d'ordres (`collect`)
-
-Collecte les snapshots du carnet d'ordres BTCUSDT via le WebSocket Binance (100ms) et les sauvegarde en format Parquet dans `data/raw/`.
-
-```bash
-# Collecte standard (60 secondes par défaut)
-python main.py collect
-
-# Collecter pendant 5 minutes (300 secondes) avec 10 niveaux de profondeur
-python main.py collect --duration 300 --n-levels 10
-
-# Mode test sans sauvegarde (dry-run)
-python main.py collect --dry-run --duration 30
-```
-
-### 3. Calcul des caractéristiques et étiquetage (`features`)
-
-Traite les fichiers Parquet bruts pour calculer 28 caractéristiques de microstructure, les labels adaptatifs (`DOWN`, `NEUTRAL`, `UP`) et la normalisation rolling z-score.
-
-```bash
-# Générer le jeu de données pour l'entraînement (enregistré dans data/processed/features_labeled.parquet)
-python main.py features
-```
-
-### 4. Entraînement du modèle LightGBM (`train`)
-
-Entraîne le modèle de Gradient Boosting avec validation croisée temporelle (walk-forward).
-
-```bash
-# Entraînement standard
-python main.py train
-
-# Entraînement avec optimisation des hyperparamètres via Optuna (50 essais)
-python main.py train --optimize --n-trials 50
-
-# Test rapide sur un échantillon restreint de 15 000 lignes
-python main.py train --sample-size 15000
-
-# Validation sans sauvegarder l'artefact de modèle
-python main.py train --validate-only
-```
-
-### 5. Évaluation et métriques (`evaluate`)
-
-Évalue les performances du modèle LightGBM et les compare aux modèles baselines (Random, Prior, Momentum, OBI).
-
-```bash
-# Évaluation complète avec baselines et sauvegarde des graphiques
-python main.py evaluate --with-baselines --save-plots
-
-# Évaluation et mise à jour automatique du rapport de méthodologie docs/report.md
-python main.py evaluate --with-baselines --generate-report
-```
-
-Les graphiques (matrice de confusion, calibration, walk-forward) sont enregistrés dans `data/models/plots/`.
-
-### 6. Détection de Data Drift (`drift-check`)
-
-Analyse la stabilité des variables entre une fenêtre de référence et la fenêtre actuelle via le test de Kolmogorov-Smirnov et le Population Stability Index (PSI).
-
-```bash
-# Détection de drift standard
-python main.py drift-check
-
-# Spécifier le dossier de sortie des rapports CSV
-python main.py drift-check --output data/monitoring
-```
-
-Le rapport de synthèse est sauvegardé en format CSV dans `data/monitoring/drift_summary_*.csv`.
-
-### 7. Lancement de l'application Web Gradio (`serve`)
-
-Lance l'interface web interactive pour explorer le carnet d'ordres et effectuer des prédictions.
-
-```bash
-# Lancer localement sur http://localhost:7860
-python main.py serve
-
-# Lancer sur un port spécifique
-python main.py serve --server-port 8000
-
-# Générer un lien public partageable (Gradio share)
-python main.py serve --share
-```
-
----
-
-## Installation
-
-```bash
-# Cloner le projet et se placer dans le répertoire
-git clone https://github.com/mihaelnas/BTC-ANALYSIS-IA.git
-cd BTC-ANALYSIS-IA
-
-# Créer un environnement virtuel
-python -m venv .venv
-source .venv/bin/activate
-
-# Installer les dépendances
-pip install -r requirements.txt
-
-# (Optionnel) Installer en mode développement
-pip install -e ".[dev]"
-```
+| Réglage | Valeur |
+|:---|:---|
+| Build | `pip install -r requirements.txt` |
+| Start | `uvicorn src.api.server:app --host 0.0.0.0 --port $PORT` |
+| Variable | `HF_MODEL_REPO=Angloma/lob-predictor-btcusdt` |
 
 ---
 
@@ -198,70 +277,90 @@ pip install -e ".[dev]"
 
 ```text
 BTC-ANALYSIS-IA/
-├── main.py                     # Point d'entrée principal de la CLI
-├── config/settings.py          # Configuration centralisée (pydantic-settings)
+├── main.py                      # Point d'entrée principal de la CLI
+├── config/settings.py           # Configuration centralisée (pydantic-settings)
 ├── src/
-│   ├── api/                    # API FastAPI
-│   ├── data/                   # Collecte WebSocket Binance & stockage Parquet
-│   ├── features/               # Feature engineering (OBI, OFI, microprice, labels)
-│   ├── models/                 # Modèles (LightGBM, baselines, walk-forward CV)
-│   ├── monitoring/             # Détection de drift (KS-test & PSI)
-│   ├── deployment/             # Application Gradio (app.py)
-│   └── utils/                  # UI CLI & formateurs Rich (cli_ui.py)
-├── space/                      # Fichiers du Space Hugging Face
-├── flows/                      # Flow Prefect
+│   ├── api/                     # API FastAPI
+│   ├── data/                    # Collecte WebSocket Binance et stockage Parquet
+│   ├── features/                # Feature engineering (OBI, OFI, microprice, labels)
+│   ├── models/                  # LightGBM, références, évaluation, inférence
+│   ├── monitoring/              # Détection de drift (test KS et PSI)
+│   ├── deployment/              # Application Gradio (app.py)
+│   └── utils/                   # Interface de la CLI (cli_ui.py)
+├── space_static/                # Démonstration Hugging Face (Pyodide)
+├── space/                       # Variante Gradio (nécessite ZeroGPU)
+├── flows/                       # Flow Prefect
 ├── scripts/
-│   ├── publish_model.py        # Publication sur le Model Hub
-│   ├── publish_space.py        # Publication du Space
-│   ├── cli.py                  # Orchestrateur CLI
-│   ├── collect_data.py         # Script de collecte
-│   ├── train_model.py          # Script d'entraînement
-│   └── evaluate_model.py       # Script d'évaluation
-├── data/                       # Données brutes, traitées et modèles
-├── docs/                       # Rapport de méthodologie & Model Card
-└── tests/                      # Suite de tests unitaires pytest
+│   ├── cli.py                   # Orchestrateur de la CLI
+│   ├── collect_data.py          # Collecte
+│   ├── run_pipeline.py          # Calcul des features
+│   ├── train_model.py           # Entraînement
+│   ├── evaluate_model.py        # Évaluation
+│   ├── publish_model.py         # Publication sur le Model Hub
+│   ├── publish_static_space.py  # Publication du Space statique
+│   └── publish_space.py         # Publication de la variante Gradio
+├── notebooks/                   # Exploration et analyses
+├── data/                        # Données brutes, traitées et modèles
+├── docs/                        # Rapport, Model Card et architecture
+└── tests/                       # Tests unitaires (pytest)
 ```
 
 ---
 
-## Exécution des Tests
+## Exécution des tests
 
 ```bash
-# Lancer l'ensemble des tests unitaires
-pytest
+# Contrôle de la qualité du code
+ruff check .
 
-# Lancer des modules de test spécifiques
+# Ensemble des tests unitaires
+pytest -v
+
+# Modules particuliers
 pytest tests/test_cli.py -v
+pytest tests/test_collector.py -v
+pytest tests/test_storage.py -v
+pytest tests/test_order_book.py -v
 pytest tests/test_features.py -v
 pytest tests/test_models.py -v
-pytest tests/test_order_book.py -v
+pytest tests/test_inference.py -v
+pytest tests/test_api.py -v
+pytest tests/test_static_space.py -v
 ```
 
 ---
 
-## Caractéristiques de Microstructure (Features)
+## Caractéristiques de microstructure
+
+Le modèle exploite 26 caractéristiques normalisées.
 
 | Feature | Description |
 |:---|:---|
-| **OBI** (Order Book Imbalance) | Déséquilibre bid/ask à N niveaux de profondeur |
-| **OFI** (Order Flow Imbalance) | Flux temporel d'ordres d'achat/vente |
-| **Microprice** | Prix ajusté par le volume relatif des meilleurs bid/ask |
-| **Spread** | Écart bid-ask (absolu et relatif en bps) |
-| **Cumulative Depth** | Profondeur cumulée bid/ask sur 20 niveaux |
-| **Book Pressure** | Ratio de la profondeur bid sur la profondeur totale |
-| **VWAP** | Prix moyen pondéré par les volumes (bid & ask) |
-| **Log Returns** | Rendements logarithmiques (1, 5, 10, 50 ticks) |
+| **OBI** (Order Book Imbalance) | Déséquilibre bid/ask à plusieurs profondeurs |
+| **OFI** (Order Flow Imbalance) | Flux temporel des ordres d'achat et de vente |
+| **Microprice** | Écart du prix pondéré par les volumes au prix moyen |
+| **Spread** | Écart bid-ask, absolu et relatif |
+| **Depth** | Profondeur cumulée bid/ask sur 20 niveaux |
+| **Book Pressure** | Part de la profondeur bid dans la profondeur totale |
+| **VWAP** | Prix moyens pondérés par les volumes |
+| **Log Returns** | Rendements sur 1, 5, 10 et 50 snapshots |
 | **Spread Volatility** | Volatilité glissante du spread |
 
----
+## Dépannage
+
+| Problème | Solution |
+|:---|:---|
+| `ModuleNotFoundError` | Activer l'environnement : `source .venv/bin/activate` |
+| `/predict` répond 503 | Entraîner le modèle ou définir `HF_MODEL_REPO` |
+| `/predict` répond 422 | Envoyer au moins 500 snapshots avec les 20 niveaux bid/ask |
+| La démonstration tarde à démarrer | Patienter : le premier chargement de Python dans le navigateur est plus long |
 
 ## Limites
 
-- Projets strictement académique (pas un système de trading automatisé).
-- Les frais de courtage (maker/taker), la latence réseau et le slippage ne sont pas modélisés.
-- Évalué spécifiquement sur BTCUSDT Spot.
-
----
+- Projet strictement académique, qui ne constitue pas un système de trading automatisé.
+- Évalué sur un seul fold : log-loss et Brier sont moins bons que des probabilités uniformes (voir la [Model Card](docs/model_card.md)).
+- Frais, latence réseau et slippage non modélisés.
+- Évalué uniquement sur BTCUSDT Spot.
 
 ## Licence
 
