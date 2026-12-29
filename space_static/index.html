@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LOB Predictor — BTCUSDT</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #151b30; color: #fff; margin: 0; }
+  main { max-width: 760px; margin: auto; padding: 24px; }
+  .card { background: #1b2742; border: 1px solid #2ee6e6; border-radius: 12px; padding: 18px; margin: 16px 0; }
+  button { background: #2ee6e6; color: #151b30; border: 0; border-radius: 8px; padding: 10px 18px; font-weight: 700; cursor: pointer; }
+  button:disabled { opacity: .4; cursor: default; }
+  .muted { color: #aebbd3; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 6px; text-align: right; border-bottom: 1px solid #2b3a5e; }
+  .scroll { overflow-x: auto; }
+  a { color: #2ee6e6; }
+</style>
+</head>
+<body>
+<main>
+  <h1>LOB Predictor — BTCUSDT</h1>
+  <p class="muted">Direction du prix à environ 5 secondes à partir du carnet d'ordres.
+  Modèle académique, ce n'est pas un outil de trading.</p>
+
+  <div class="card">
+    <p>Fichier CSV ou Parquet de snapshots bruts (20 niveaux, au moins 500 lignes).
+    Il reste dans votre navigateur.</p>
+    <input type="file" id="file" accept=".csv,.parquet">
+    <button id="run" disabled>Prédire</button>
+    <p id="status" class="muted">Chargement de Python (la première fois peut être longue)…</p>
+  </div>
+
+  <div class="card" id="output" hidden>
+    <h2 id="summary"></h2>
+    <p><a id="download" download="predictions.csv">Télécharger toutes les prédictions (CSV)</a></p>
+    <div class="scroll"><table id="table"></table></div>
+  </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/pyodide/v0.29.3/full/pyodide.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+let py, modelText;
+
+async function fetchText(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url} : erreur ${response.status}`);
+  return response.text();
+}
+
+async function init() {
+  const config = JSON.parse(await fetchText("config.json"));
+  py = await loadPyodide();
+  await py.loadPackage(["numpy", "pandas", "lightgbm", "pyarrow", "pydantic", "micropip"]);
+  await py.pyimport("micropip").install(["structlog", "pydantic-settings"]);
+
+  // Copy the project's Python files into the browser's virtual file system
+  for (const path of config.files) {
+    const folder = path.split("/").slice(0, -1).join("/");
+    if (folder) py.FS.mkdirTree(folder);
+    py.FS.writeFile(path, await fetchText(path));
+  }
+  py.runPython("import sys; sys.path.insert(0, '.')\nimport predict");
+
+  $("status").textContent = "Chargement du modèle…";
+  modelText = await fetchText(
+    `https://huggingface.co/${config.model_repo}/resolve/main/lgbm_model.txt`);
+  $("status").textContent = "Prêt.";
+  $("run").disabled = false;
+}
+
+function showTable(rows) {
+  $("table").replaceChildren();
+  rows.forEach((row, i) => {
+    const tr = $("table").insertRow();
+    row.forEach((value) => {
+      const cell = document.createElement(i === 0 ? "th" : "td");
+      cell.textContent = value;
+      tr.appendChild(cell);
+    });
+  });
+}
+
+$("run").onclick = async () => {
+  const file = $("file").files[0];
+  if (!file) { $("status").textContent = "Choisissez d'abord un fichier."; return; }
+  $("run").disabled = true;
+  $("output").hidden = true;
+  $("status").textContent = "Calcul en cours…";
+  try {
+    py.globals.set("content", py.toPy(new Uint8Array(await file.arrayBuffer())));
+    py.globals.set("filename", file.name);
+    py.globals.set("model_text", modelText);
+    const out = JSON.parse(await py.runPythonAsync(`
+import json
+result = predict.predict(bytes(content), filename, model_text)
+last = result.tail(20).round(3).astype(str)
+json.dumps({
+    "count": len(result),
+    "label": result["label"].iloc[-1],
+    "rows": [list(last.columns)] + last.values.tolist(),
+    "csv": result.to_csv(index=False),
+})
+`));
+    $("summary").textContent = `Dernier signal : ${out.label} (${out.count} prédictions)`;
+    $("download").href = URL.createObjectURL(new Blob([out.csv], { type: "text/csv" }));
+    showTable(out.rows);
+    $("output").hidden = false;
+    $("status").textContent = "Prêt.";
+  } catch (error) {
+    const lines = String(error.message).trim().split("\n");
+    $("status").textContent = lines[lines.length - 1];
+  }
+  $("run").disabled = false;
+};
+
+init().catch((error) => { $("status").textContent = `Démarrage impossible : ${error.message}`; });
+</script>
+</body>
+</html>
