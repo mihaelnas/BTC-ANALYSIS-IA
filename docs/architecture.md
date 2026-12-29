@@ -13,7 +13,7 @@ flowchart TD
     F --> D[drift-check : KS, PSI]
     T -->|publish_model.py| H[(Model Hub)]
     H -->|hf_hub_download| I[inference.py]
-    I --> S[Space Gradio]
+    H -->|fetch| S[Space statique + Pyodide]
     I --> A[API FastAPI]
     I --> L[App Gradio locale]
 ```
@@ -26,7 +26,7 @@ flowchart TD
 | Features | `src/features/` | Features de microstructure, labels, normalisation |
 | Modèle | `src/models/` | Entraînement, évaluation, inférence |
 | Drift | `src/monitoring/` | Tests KS et PSI |
-| Démo | `src/deployment/`, `space/` | Interface Gradio et point d'entrée du Space |
+| Démo | `space_static/`, `src/deployment/` | Page du Space et app Gradio locale |
 | API | `src/api/` | Prédiction en REST |
 | Orchestration | `flows/pipeline.py` | Flow Prefect |
 | CI/CD | `.github/workflows/` | Lint, tests, build et publication de l'image |
@@ -34,10 +34,10 @@ flowchart TD
 
 ## Choix d'architecture
 
-- **Un seul prétraitement** : l'app, l'API et le Space passent par `src/models/inference.py`,
-  qui normalise les données comme à l'entraînement.
+- **Même prétraitement** : l'app et l'API passent par `src/models/inference.py` ; le Space
+  réutilise les fonctions de `src/features/` dans le navigateur.
 - **Modèle hors de Git** : il est versionné sur le Model Hub.
-- **Space sur ZeroGPU** : hébergement gratuit, LightGBM calcule sur CPU.
+- **Space statique** : hébergement gratuit, LightGBM s'exécute chez le visiteur avec Pyodide.
 
 ## État actuel
 

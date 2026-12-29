@@ -17,8 +17,8 @@ Ce projet évalue le pouvoir prédictif de la microstructure du carnet d'ordres 
 
 | | |
 |:---|:---|
-| Démo (Space) | à compléter après publication |
-| Modèle (Model Hub) | à compléter après publication |
+| Démo (Space) | https://huggingface.co/spaces/Angloma/btc-lob-predictor |
+| Modèle (Model Hub) | https://huggingface.co/Angloma/lob-predictor-btcusdt |
 | Architecture | [docs/architecture.md](docs/architecture.md) |
 | Model Card | [docs/model_card.md](docs/model_card.md) |
 
@@ -64,9 +64,11 @@ python flows/pipeline.py
 ```bash
 hf auth login
 python scripts/publish_model.py --repo-id NOM/lob-predictor-btcusdt
-python scripts/publish_space.py --space-id NOM/btc-lob-predictor \
+python scripts/publish_static_space.py --space-id NOM/btc-lob-predictor \
     --model-repo NOM/lob-predictor-btcusdt
 ```
+
+La démo est un Space statique : Python s'exécute dans le navigateur avec Pyodide.
 
 ---
 
